@@ -67,12 +67,12 @@ export const AUDIT_ACTIONS = [
 	"delete_badge", "delete_community_note", "delete_explore_card", "delete_hashflag", "delete_label", "delete_media", "delete_post", "delete_sticker",
 	"delete_sticker_pack", "delete_topic", "download_backup", "edit_profile", "end_hashflag", "escalate", "evasion_signup_refused", "expire_sanction",
 	"federation_accept_key", "federation_block", "federation_drop_media", "federation_pull", "federation_purge", "federation_unblock", "hosting_adopt",
-	"hosting_approve", "hosting_reject", "hosting_revoke", "invite_quota", "money_adjust", "money_remote_shop_update", "money_reverse",
+	"hosting_approve", "hosting_reject", "impersonated_credential_change", "hosting_revoke", "invite_quota", "money_adjust", "money_remote_shop_update", "money_reverse",
 	"money_settings", "money_shop_announcement_clear", "money_shop_item_create", "money_shop_item_update", "money_shop_settings", "org_badge",
 	"release_identity", "remove_affiliate", "rename_sticker_pack", "reset_branding", "reset_decor", "reset_password", "resolve_appeal",
 	"resolve_errors", "review_community_note_appeal", "revoke_api_tokens", "revoke_invite", "revoke_platform", "revoke_session", "revoke_strike",
 	"rollback_client", "save_automod", "save_operations", "save_security", "save_settings", "self_update", "self_update_rollback", "send_staff_message",
-	"send_test_mail", "set_allow_affiliates", "set_badge", "set_badges", "set_clients", "set_feature_switch", "set_flag", "set_never_sensitive", "set_notes_access", "set_post_counts",
+	"send_test_mail", "set_allow_affiliates", "set_auto_update", "set_badge", "set_badges", "set_clients", "set_feature_switch", "set_flag", "set_never_sensitive", "set_notes_access", "set_post_counts",
 	"set_post_note", "remove_post_note", "impersonate", "reveal_staff_ips", "shadow_ban", "lift_shadow_ban", "report_block", "lift_report_block", "set_post_notice", "set_post_visibility", "set_profile_label", "set_remote_checkmarks", "set_role", "set_signup_mode", "set_staff_permissions",
 	"set_status", "set_translator", "set_user_client", "set_user_counts", "sign_out", "superadmin_emergency_block", "superadmin_emergency_lift", "suspend_blocked_names",
 	"temporary_status", "unblock_oauth_app", "update_client", "upload_branding",
@@ -1018,10 +1018,6 @@ const ACTIONS: Record<string, Action> = {
 				if (!/^https?:\/\/\S+$/.test(url)) throw new AdminError("The source link must be an http or https address.");
 				await setSetting("source_url", url);
 				changed.push("source_url");
-			}
-			if (typeof b.auto_update === "boolean") {
-				await setSetting("auto_update", b.auto_update);
-				changed.push("auto_update");
 			}
 			if (typeof b.rules === "string") {
 				await setSetting("rules", b.rules.slice(0, 20000));

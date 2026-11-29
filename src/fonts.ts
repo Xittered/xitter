@@ -232,6 +232,8 @@ export async function ensureFont(raw: unknown): Promise<FontResult> {
 	if (!family) return { ok: false, error: "that isn't a font family" };
 	const slug = fontSlug(family);
 	if (existsSync(join(fontsDir(slug), "fonts.css"))) return { ok: true, family, slug };
+	const now = Date.now();
+	for (const [key, at] of failed) if (now - at >= FAIL_MS) failed.delete(key);
 	const died = failed.get(slug);
 	if (died && Date.now() - died < FAIL_MS) return { ok: false, error: `couldn't load ${family}` };
 	let job = pending.get(slug);
@@ -258,7 +260,7 @@ export async function prepareFonts(font: { ui?: string; display?: string }): Pro
 }
 
 // only a signed-in viewer may make the instance fetch a family it hasn't got
-export function serveFont(url: URL, mayFetch: boolean): Response | Promise<Response> {
+export function serveFont(url: URL, mayFetch: boolean, limit?: () => Response | undefined): Response | Promise<Response> {
 	const m = /^\/i\/xitter\/fonts\/([a-z0-9-]+)\/([^/]+)$/.exec(url.pathname);
 	if (!m || !SLUG_RE.test(m[1]!) || !FILE_RE.test(m[2]!)) return new Response("not found", { status: 404 });
 	const slug = m[1]!;
@@ -271,6 +273,8 @@ export function serveFont(url: URL, mayFetch: boolean): Response | Promise<Respo
 	if (file !== "fonts.css" || !mayFetch) return new Response("not found", { status: 404 });
 	const q = validateFamily(url.searchParams.get("family") ?? "");
 	if (!q || fontSlug(q) !== slug) return new Response("not found", { status: 404 });
+	const refused = limit?.();
+	if (refused) return refused;
 	return ensureFont(q).then((got) => {
 		if (!got.ok || !existsSync(path)) return new Response("not found", { status: 404 });
 		return new Response(Bun.file(path), { headers: headers("text/css; charset=utf-8") });

@@ -750,6 +750,16 @@ export const toolActions: Record<string, Action> = {
 	checkUpdate: { role: "admin", run: async () => ({ status: await checkForUpdate(), self_update: selfUpdateEnabled() }) },
 	// self-update.ts: an update goes on after the answer; the panel follows it with selfUpdate
 	selfUpdate: { role: "admin", run: async () => ({ ...selfUpdateStatus(), auto_update: settings().auto_update }) },
+	setAutoUpdate: {
+		role: "admin",
+		run: async (a, b) => {
+			if (typeof b.auto_update !== "boolean") throw new AdminError("Say whether updates run automatically.");
+			await confirmIdentity(a, b);
+			await setSetting("auto_update", b.auto_update);
+			await audit(a, "set_auto_update", null, { auto_update: b.auto_update });
+			return {};
+		},
+	},
 	startSelfUpdate: {
 		role: "admin",
 		run: async (a, b) => {

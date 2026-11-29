@@ -153,6 +153,10 @@ let tried = "";
 function autoUpdate(s: UpdateStatus) {
 	if (!s.outdated || !s.latest || !settings().auto_update || tried === s.latest.sha) return;
 	tried = s.latest.sha;
+	if (s.repo.toLowerCase() !== (process.env.UPDATE_REPO || "Xittered/xitter").toLowerCase()) {
+		console.error(`auto-update: ${s.repo} isn't the upstream repository, update from the panel instead`);
+		return;
+	}
 	if (selfUpdateEnabled() && existsSync(join(root, ".git"))) {
 		try {
 			startSelfUpdate("auto-update", s.repo, s.branch);

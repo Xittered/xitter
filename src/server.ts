@@ -60,7 +60,7 @@ import { legacyAnalyticsPage } from "./legacy-analytics";
 import { circleRoute } from "./circles";
 import { cardImage } from "./explore-cards";
 import { rememberIp, requestIp } from "./login-history";
-import { addressKey, hit, isMutation, limitApi, limitedResponse } from "./ratelimit";
+import { type Bucket, addressKey, hit, isMutation, limitApi, limitedResponse, take } from "./ratelimit";
 import { actingViewer, delegateMay } from "./delegation";
 import { automationRoute } from "./automation";
 import { instancesRoute } from "./federation-settings";
@@ -277,7 +277,7 @@ async function crossSiteWrite(req: Request, url: URL): Promise<boolean> {
 	return !!((await getViewer(req)) ?? (await suspendedViewer(req)));
 }
 
-async function guestApi(url: URL): Promise<Response> {
+async function guestApi(req: Request, url: URL): Promise<Response> {
 	if (url.pathname.endsWith("/1.1/hashflags.json")) return Response.json(await hashflagsJson());
 	const parts = url.pathname.split("/").filter(Boolean);
 	const name = parts.includes("graphql") ? parts[parts.length - 1] : undefined;
@@ -285,8 +285,12 @@ async function guestApi(url: URL): Promise<Response> {
 		if (process.env.LOG_REQUESTS) console.log(`api guest refused ${name ?? url.pathname}`);
 		return apiError(401, 32, "Could not authenticate you.");
 	}
+	const ip = addressKey(requestIp(req));
+	const h = take([["endpoint", `${ip}:guest:${name}`], ...(name.startsWith("Home") ? [["guesthome", ip] as [Bucket, string]] : [])]);
+	if (!h.ok) return limitedResponse(h);
 	const vars = parseJson(url.searchParams.get("variables"));
 	if (!shapeFits(vars)) return apiError(413, 324, "That request is too large.");
+	if (typeof vars?.count === "number") vars.count = Math.min(Math.max(vars.count, 1), 40);
 	if (process.env.LOG_REQUESTS) console.log(`api guest graphql:${name}`);
 	return runOperation(name, guestViewer(), vars ?? {});
 }
@@ -297,7 +301,7 @@ async function serveApi(req: Request, url: URL, viewer: Viewer | undefined): Pro
 	// the client act as a guest and stop sending its csrf header.
 	if (!viewer && url.pathname.endsWith("/1.1/guest/activate.json")) return Response.json({ guest_token: "1" });
 	if (!viewer && settings().operations.guest_reading && req.method === "POST" && url.pathname.endsWith("/1.1/graphql/app_context.json")) return new Response(null, { status: 204 });
-	if (!viewer && settings().operations.guest_reading && req.method === "GET") return guestApi(url);
+	if (!viewer && settings().operations.guest_reading && req.method === "GET") return guestApi(req, url);
 	if (!viewer) return apiError(401, 32, "Could not authenticate you.");
 	const source = await platformSource(req);
 	if (source === null) return apiError(401, 32, "Invalid or revoked client token.");
@@ -489,7 +493,13 @@ async function route(req: Request): Promise<Response | undefined> {
 		const cap = await capRoute(req, p);
 		if (cap) return cap;
 	}
-	if (p.startsWith("/i/xitter/fonts/")) return serveFont(url, url.searchParams.has("family") && !!(await getViewer(req)));
+	if (p.startsWith("/i/xitter/fonts/")) {
+		const fontViewer = url.searchParams.has("family") ? await getViewer(req) : undefined;
+		return serveFont(url, !!fontViewer, () => {
+			const h = take([["font", fontViewer!.id], ["font", `ip:${addressKey(requestIp(req))}`]]);
+			return h.ok ? undefined : limitedResponse(h);
+		});
+	}
 	if (p.startsWith("/i/xitter/boot-")) {
 		const body = bootScript(p);
 		if (!body) return new Response("not found", { status: 404 });
@@ -601,6 +611,12 @@ async function route(req: Request): Promise<Response | undefined> {
 		const done = await impersonateRoute(req, p, viewer);
 		if (done) return done;
 	}
+	if (viewer?.impersonator) {
+		const bare = p.replace(/^\/i\/api(?=\/(1\.1|i)\/)/, "");
+		if (/^\/account\/(api|sessions)(\/|$)/.test(bare)) return API_PREFIX.test(p) || req.method !== "GET" ? apiError(403, 64, "Not while you're signed in as someone else.") : new Response("Not while you're signed in as someone else.", { status: 403 });
+		if (req.method !== "GET" && /^\/(account\/(2fa|email|passkey|passkeys|migrate|import|merchant|reset|delete)(\/|$)|(i|1\.1)\/account\/(change_password|deactivate))/.test(bare))
+			await audit({ ...viewer, id: viewer.impersonator }, "impersonated_credential_change", viewer.id, { method: req.method, path: bare });
+	}
 	const suspended = viewer ? undefined : await suspendedViewer(req);
 	if (suspended) {
 		if (p === "/account/suspended") return suspendedPage(req, suspended);
@@ -676,7 +692,13 @@ async function route(req: Request): Promise<Response | undefined> {
 	if (p === "/account/organisation" && viewer) return orgRoute(req, viewer);
 	if (p === "/account/decor" && viewer) return decorRoute(req, viewer);
 	if (p === "/account/theme" && viewer) return themeRoute(req, viewer);
-	if (p === "/account/font" && viewer) return fontRoute(req, viewer);
+	if (p === "/account/font" && viewer) {
+		if (req.method === "POST") {
+			const h = take([["font", viewer.id], ["font", `ip:${addressKey(requestIp(req))}`]]);
+			if (!h.ok) return limitedResponse(h);
+		}
+		return fontRoute(req, viewer);
+	}
 	if (p === "/account/migrate" && viewer) return migrateRoute(req, viewer);
 	if ((p === "/account/money" || p.startsWith("/account/money/")) && viewer) return moneyRoute(req, viewer);
 	if (p === "/account/merchant" && viewer) return merchantRoute(req, viewer);
@@ -691,6 +713,10 @@ async function route(req: Request): Promise<Response | undefined> {
 	if (p.startsWith("/media-scan/")) return serveScanCopy(p, url);
 	// uploads stay inside the instance: only signed-in users get them
 	const reader = viewer ?? (settings().operations.guest_reading ? guestViewer() : undefined);
+	if (!viewer && reader && (p.startsWith("/media/") || p.startsWith("/profile_images/"))) {
+		const h = hit("endpoint", `${addressKey(requestIp(req))}:guest-media`);
+		if (!h.ok) return limitedResponse(h);
+	}
 	if (p.startsWith("/media/")) return reader ? serveMedia(req, p, reader) : new Response("not found", { status: 404 });
 	if (p.startsWith("/profile_images/")) return reader ? serveAvatar(req, p, reader) : new Response("not found", { status: 404 });
 	// the admin panel: staff only; everyone else gets the client's not-found page
