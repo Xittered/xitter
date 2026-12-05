@@ -14,6 +14,7 @@ assert(["localhost", "127.0.0.1"].includes(database.hostname) && /test|codex/.te
 
 await loadSettings();
 const features = settings().features;
+const money = settings().money;
 const peer = peers()[0]?.id;
 assert(peer, "the bundled registry lists a peer");
 const cap = 100 * settings().money.max_transfer_cents;
@@ -39,6 +40,12 @@ try {
 	for (const id of [recipient, ...others]) await sql`insert into users (id, screen_name, name, password_hash) values (${id}::bigint, ${`mv_${id.slice(-8)}`}, 'Moved', 'unused')`;
 	await sql`insert into money_wallets (user_id, balance_cents) values (${recipient}::bigint, 0) on conflict (user_id) do update set balance_cents = 0`;
 	const [first, second, third] = [newId(), newId(), newId()];
+
+	assert.equal(settings().money.federation, false, "taking money from other instances is off by default");
+	await migration(first, "running");
+	assert.equal(await move(first, 1000), 403, "with federation off, a moved balance is refused");
+	await sql`delete from account_migrations where user_id = ${recipient}::bigint`;
+	await setSetting("money", { ...money, federation: true });
 
 	assert.equal(await move(first, 1000), 403, "no import of that account: no move");
 	await migration(first, "failed");
@@ -69,6 +76,7 @@ try {
 	console.log("ok: moved balances are taken once per account, never for a failed import, within a day's allowance");
 } finally {
 	await setSetting("features", features);
+	await setSetting("money", money);
 	await sql`delete from money_federation_receipts where origin = ${peer} and transfer_id = any(${sql.array(transfers, "INT8")})`;
 	await sql`delete from users where id = any(${sql.array([recipient, ...others], "INT8")})`;
 	await sql.close();

@@ -58,6 +58,8 @@ export function economy(): Economy {
 // What one peer brought in over the last day, its transfers and the rewards for
 // its accounts' likes, held to money.peer_daily_cents. Callers take lockPeer in
 // their transaction first, so two arrivals can't both fit under the limit.
+export const moneyFederates = () => settings().money.federation === true;
+
 export async function lockPeer(db: typeof sql, origin: string) {
 	await db`select pg_advisory_xact_lock(hashtext(${`money-peer:${origin}`}))`;
 }
@@ -110,7 +112,7 @@ export async function accountFor(handle: string) {
 		[u] = await sql`select id::text, screen_name, name, instance, remote_id::text from users
 			where lower(screen_name) = lower(${name}) and status <> 'suspended' and deactivated_at is null`;
 	}
-	if (u?.instance && !isPeer(u.instance)) return null;
+	if (u?.instance && (!moneyFederates() || !isPeer(u.instance))) return null;
 	return u ?? null;
 }
 
@@ -273,6 +275,7 @@ export async function adjust(viewer: Viewer, handle: string, cents: number) {
 export async function rewardLike(likerId: string, postId: string, likerInstance?: string) {
 	const cents = economy().like_cents;
 	if (!feature("money") || !(cents > 0)) return;
+	if (likerInstance && !moneyFederates()) return;
 	await sql.begin(async (tx) => {
 		const [p] = likerInstance
 			? await tx`select p.user_id::text as author from posts p join users a on a.id = p.user_id join users l on l.id = ${likerId}::bigint
@@ -297,7 +300,7 @@ export async function rewardLike(likerId: string, postId: string, likerInstance?
 // move, which the new instance takes past its limits once it finds the move.
 // Refused, it comes back here like any failed transfer.
 export async function moveBalance(userId: string, to: string) {
-	if (!feature("money") || !settings().money.move_balance) return;
+	if (!feature("money") || !moneyFederates() || !settings().money.move_balance) return;
 	const dest = await accountFor(to);
 	if (!dest?.instance || !dest.remote_id) {
 		console.error(`Equicoins: no account @${to} to move a balance to`);

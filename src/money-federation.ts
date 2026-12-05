@@ -56,6 +56,7 @@ export async function moneyFederationApi(incoming: Incoming, method: string, pat
 	if (method !== "POST" || route !== "/federation/v1/money/transfer") return undefined;
 	if (!feature("money")) return signedAnswer(incoming, 404, { error: "Equicoins is not enabled here." });
 	if (!isPeer(incoming.from)) return signedAnswer(incoming, 403, { error: "This instance does not accept Equicoins transfers from that peer." });
+	if (!(await import("./money")).moneyFederates()) return signedAnswer(incoming, 403, { error: "This instance does not take Equicoins from other instances." });
 	let body: any;
 	try { body = incoming.json(); } catch { return signedAnswer(incoming, 400, { error: "Invalid transfer." }); }
 	const { economy, lockPeer, peerHasRoom } = await import("./money");
@@ -281,7 +282,12 @@ export async function pumpOnce() {
 			o.note, o.attempts, o.move, o.created_at < now() - ${GIVE_UP_AFTER}::interval as expired
 			from money_federation_outbox o join money_transfers t on t.id = o.transfer_id
 			where o.next_attempt <= now() and t.federation_status = 'pending' order by o.next_attempt limit 10`;
+		const federates = (await import("./money")).moneyFederates();
 		for (const r of rows) {
+			if (!federates) {
+				await failTransfer(r.transfer_id);
+				continue;
+			}
 			let status = 0, accepted = false, error = "";
 			try {
 				const response = await signedFetch(r.destination, "POST", "/federation/v1/money/transfer", {

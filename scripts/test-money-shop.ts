@@ -113,6 +113,7 @@ try {
 		await sql`insert into money_federation_outbox (transfer_id, destination, sender_id, recipient_id, amount_cents, created_at)
 			values (${id}::bigint, 'peer.invalid', ${people.buyer}::bigint, 1, 35, now() - ${age}::interval)`;
 	}
+	await setSetting("money", { ...before.money, federation: true });
 	await pumpOnce();
 	const status = async (id: string) => (await sql`select federation_status from money_transfers where id = ${id}::bigint`)[0].federation_status;
 	assert.equal(await status(stale), "failed", "the stale transfer gave up");
@@ -120,10 +121,17 @@ try {
 	assert.equal((await sql`select attempts from money_federation_outbox where transfer_id = ${fresh}::bigint`)[0]?.attempts, 1);
 	assert.equal(await balanceOf(people.buyer), held - 35, "only the stale one was refunded");
 
+	await setSetting("money", { ...before.money, federation: false });
+	await sql`update money_federation_outbox set next_attempt = now() where transfer_id = ${fresh}::bigint`;
+	await pumpOnce();
+	assert.equal(await status(fresh), "failed", "with federation off, a waiting transfer goes back");
+	assert.equal(await balanceOf(people.buyer), held, "and the sender has it again");
+
 	console.log("Shop checks passed");
 } finally {
 	await setSetting("features", before.features);
 	await setSetting("money_shop", before.money_shop);
+	await setSetting("money", before.money);
 	await sql`delete from users where id = any(${sql.array(Object.values(people), "INT8")})`;
 	if (items.length) await sql`delete from money_shop_items where id = any(${sql.array(items, "INT8")})`;
 	await sql`delete from custom_badges where id = ${badgeId}::bigint`;
