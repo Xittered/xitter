@@ -1,6 +1,6 @@
 {
 	"version": 1,
-	"sequence": 29,
+	"sequence": 30,
 	"instances": [
 		{
 			"id": "a.aagaming.me",
@@ -21,7 +21,7 @@
 			"name": "Xitter",
 			"source_url": "https://github.com/gabytz777/xitter",
 			"public_key": "aE7RikVEmC2lKQPAkfVtNk1GpJtx87H7PYaLxHxbZTM",
-			"state": "active"
+			"state": "suspended"
 		},
 		{
 			"id": "testing.xitter.space",
