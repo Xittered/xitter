@@ -38,3 +38,4 @@ postgres-data/
 .ci-media/
 .ci-steps
 .ci-server.log
+.cloudflare/
