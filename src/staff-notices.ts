@@ -24,8 +24,10 @@ async function submitAppeal(userId: string, body: unknown, messageId?: unknown) 
 	let message: string | null = null;
 	if (messageId) {
 		if (!isId(messageId)) throw new Error("Invalid message.");
-		const [row] = await sql`select id::text from staff_messages where id = ${messageId}::bigint and user_id = ${userId}::bigint and revoked_at is null`;
+		const [row] = await sql`select m.id::text, exists (select 1 from moderation_appeals ap where ap.message_id = m.id) as appealed
+			from staff_messages m where m.id = ${messageId}::bigint and m.user_id = ${userId}::bigint and m.kind <> 'message' and m.revoked_at is null`;
 		if (!row) throw new Error("No such message.");
+		if (row.appealed) throw new Error("You already appealed this.");
 		message = row.id;
 	}
 	const rows = await sql`insert into moderation_appeals (id, user_id, message_id, body) values (${newId()}::bigint, ${userId}::bigint, ${message}::bigint, ${text})
@@ -35,7 +37,10 @@ async function submitAppeal(userId: string, body: unknown, messageId?: unknown) 
 }
 
 const messagesOf = (userId: string) =>
-	sql`select id::text, kind, body, created_at, read_at, revoked_at from staff_messages where user_id = ${userId}::bigint order by id desc limit 100`;
+	sql`select m.id::text, m.kind, m.body, m.created_at, m.read_at,
+		coalesce(m.revoked_at, (select max(ap.resolved_at) from moderation_appeals ap where ap.message_id = m.id and ap.status = 'accepted')) as revoked_at,
+		exists (select 1 from moderation_appeals ap where ap.message_id = m.id) as appealed
+		from staff_messages m where m.user_id = ${userId}::bigint order by m.id desc limit 100`;
 const appealsOf = (userId: string) =>
 	sql`select id::text, body, status, staff_reply, created_at, resolved_at from moderation_appeals where user_id = ${userId}::bigint order by id desc limit 30`;
 
@@ -66,7 +71,7 @@ export async function noticesPage(req: Request, v: Viewer) {
 		? messages.map((m: any) => `<div class="card ${esc(m.kind)}">
 		<div class="meta">${esc(KIND[m.kind] ?? m.kind)}${m.revoked_at ? " · withdrawn by staff" : ""} · ${esc(date(m.created_at))}</div>
 		<p>${esc(m.body)}</p>
-		${m.kind !== "message" && !m.revoked_at && !open ? `<button class="secondary small" type="button" data-appeal="${m.id}">Appeal</button>` : ""}
+		${m.kind !== "message" && !m.revoked_at && !m.appealed && !open ? `<button class="secondary small" type="button" data-appeal="${m.id}">Appeal</button>` : ""}
 	</div>`).join("")
 		: `<p class="dim">Nothing from staff.</p>`;
 	const appealList = appeals.map((a: any) => `<div class="card">
