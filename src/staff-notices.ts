@@ -192,7 +192,7 @@ export async function suspendedPage(req: Request, who: { id: string; screen_name
 	const [appeals, [message], [sanction]] = await Promise.all([
 		appealsOf(who.id),
 		sql`select body, created_at from staff_messages where user_id = ${who.id}::bigint and revoked_at is null order by id desc limit 1`,
-		sql`select detail->>'reason' as reason, created_at from audit_log where target = ${who.id} and action in ('set_status', 'temporary_status', 'escalate', 'bulk_status')
+		sql`select detail->>'reason' as reason, created_at from audit_log where target = ${who.id} and action in ('set_status', 'temporary_status', 'bulk_status')
 			and detail->>'reason' is not null order by id desc limit 1`,
 	]);
 	const [until] = await sql`select status_until from users where id = ${who.id}::bigint`;

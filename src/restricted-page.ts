@@ -35,7 +35,7 @@ export async function restrictedPage(req: Request, viewer: Viewer): Promise<Resp
 			where user_id = ${viewer.id}::bigint and revoked_at is null
 			order by id desc limit 1`,
 		sql`select detail->>'reason' as reason, created_at from audit_log
-			where target = ${viewer.id} and action in ('set_status', 'temporary_status', 'escalate')
+			where target = ${viewer.id} and action in ('set_status', 'temporary_status')
 				and detail->>'reason' is not null
 			order by id desc limit 1`,
 	]);
