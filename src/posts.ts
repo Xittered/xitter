@@ -368,7 +368,8 @@ export async function feed(q: FeedQuery): Promise<FeedItem[]> {
 	const home = !("user" in q.authors);
 	// Circle posts the viewer isn't in would only drop out later and shorten the
 	// page; staff see them on profiles, not in their own timelines
-	const circleFilter = sql`exists (select 1 from posts x where x.id = f.post_id and ${home ? circleMember(q.viewerId, sql`x`) : circleSeen(q.viewerId, sql`x`)})`;
+	// a scalar subquery, not exists: exists gets planned as a nested loop over all of posts
+	const circleFilter = sql`(select ${home ? circleMember(q.viewerId, sql`x`) : circleSeen(q.viewerId, sql`x`)} from posts x where x.id = f.post_id)`;
 	const hidden = home ? ("list" in q.authors || "community" in q.authors ? homeHidden(q.viewerId) : sql`${homeHidden(q.viewerId)} and ${listMuted(q.viewerId)}`) : profileHidden(q.viewerId);
 	const rows = q.after
 		? await sql`select * from feed_items f where ${authorFilter} and ${kindFilter} and ${replyFilter} and ${mediaFilter} and ${articleFilter} and ${communityFilter} and ${circleFilter} and ${hidden} and f.item_id > ${q.after}::bigint
