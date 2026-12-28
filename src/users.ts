@@ -212,7 +212,16 @@ export async function affiliatesOf(viewerId: string, orgId: string, limit = 200)
 // follow them; contacts the viewer uploaded who let themselves be found by email
 // come before both.
 export async function suggestedUsers(viewerId: string, limit = 20, exclude: string[] = [], similarTo?: string): Promise<User[]> {
-	const rows = await sql`select ${userCols(viewerId)} from users u
+	// ids first: userCols and per-candidate follow counts would run for every account before the limit
+	const rows = await sql`with mutual as (select followee_id as id, count(*) as n from follows
+			where follower_id in (select followee_id from follows where follower_id = ${viewerId}::bigint) group by followee_id)
+		${similarTo ? sql`, alike as (select followee_id as id, count(*) as n from follows
+			where follower_id <> ${viewerId}::bigint and follower_id in (select follower_id from follows where followee_id = ${similarTo}::bigint)
+			group by followee_id)` : sql``}
+		select u.id from users u
+		left join mutual on mutual.id = u.id
+		${similarTo ? sql`left join alike on alike.id = u.id` : sql``}
+		left join user_stats s on s.user_id = u.id
 		where u.id <> ${viewerId}::bigint and u.status = 'active'
 			and u.id not in (select followee_id from follows where follower_id = ${viewerId}::bigint)
 			and u.id not in ${blockedFor(viewerId)} and u.id not in ${mutedFor(viewerId)} and u.id not in ${outOfView(viewerId)}
@@ -221,13 +230,12 @@ export async function suggestedUsers(viewerId: string, limit = 20, exclude: stri
 			${similarTo ? sql`and u.id <> ${similarTo}::bigint` : sql``}
 		order by exists (select 1 from contacts c where c.user_id = ${viewerId}::bigint and lower(u.email) = any(c.emails)
 				and u.preferences->>'discoverable_by_email' = 'true') desc,
-			${similarTo ? sql`(select count(*) from follows m where m.followee_id = u.id and m.follower_id <> ${viewerId}::bigint
-				and m.follower_id in (select follower_id from follows where followee_id = ${similarTo}::bigint)) desc,` : sql``}
-			(select count(*) from follows m where m.followee_id = u.id
-				and m.follower_id in (select followee_id from follows where follower_id = ${viewerId}::bigint)) desc,
-			(select count(*) from follows x where x.followee_id = u.id) desc, u.created_at desc
+			${similarTo ? sql`coalesce(alike.n, 0) desc,` : sql``}
+			coalesce(mutual.n, 0) desc, coalesce(s.followers, 0) desc, u.created_at desc
 		limit ${limit}`;
-	return rows.map(toUser);
+	const ids = rows.map((r: any) => r.id as string);
+	const users = await usersByIds(viewerId, ids);
+	return ids.flatMap((id: string) => users.get(id) ?? []);
 }
 
 // The profile bell (device) and "Turn off reposts" (retweets), both set
