@@ -9,6 +9,7 @@ import { automodStrike } from "./moderation";
 import { feature, hasBlockedPhrase, settings } from "./settings";
 import { postLimitFor, weightedLength } from "./textlen";
 import type { PostRow } from "./model";
+import type { RankedPost } from "./threads";
 import { articlesByIds } from "./articles";
 import { blockedFor, federatedHiddenFor, hasMutedWord, isBlockedEitherWay, mutedFor, outOfView, protectedFor, replyLimited, shadowedFor, suspendedFor } from "./blocks";
 import { staffViewer } from "./staff-access";
@@ -31,10 +32,20 @@ const NO_LIMIT = "9223372036854775807";
 // accounts whose likes, reposts and replies no longer count for anyone
 const SUSPENDED = sql`(select id from users where status = 'suspended' or instance_blocked)`;
 
+const likeCount = sql`coalesce((p.count_overrides->>'likes')::int, greatest((p.remote_counts->>'likes')::int, (select count(*)::int from likes x where x.post_id = p.id and x.user_id not in ${SUSPENDED})))`;
+const replyCount = sql`coalesce((p.count_overrides->>'replies')::int, greatest((p.remote_counts->>'replies')::int, (select count(*)::int from posts x where x.reply_to_id = p.id and x.user_id not in ${SUSPENDED})))`;
+
 // every post query starts from this; callers append where/order/limit
 const protectedThreadSeen = (viewerId: string) => sql`(p.user_id = ${viewerId}::bigint
 	or (coalesce(p.reply_to_user_id, 0) not in ${protectedFor(viewerId)}
 		and coalesce((select r.user_id from posts r where r.id = p.conversation_id), 0) not in ${protectedFor(viewerId)}))`;
+// the posts (p) and authors (u) this viewer may see
+const visiblePosts = (viewerId: string) => sql`
+	from posts p
+	join users u on u.id = p.user_id and (not p.hidden or ${staffViewer(viewerId)}) and ${circleSeen(viewerId)}
+		and u.id not in ${protectedFor(viewerId)} and u.id not in ${suspendedFor(viewerId)}
+		and u.id not in (select blocker_id from blocks where blocked_id = ${viewerId}::bigint)
+		and ${protectedThreadSeen(viewerId)}`;
 const select = (viewerId: string) => sql`
 	select p.id, p.text, p.conversation_card, p.conversation_card_post_id::text, p.reply_to_id, p.conversation_id, p.quote_id, p.article_id, p.created_at, p.source, p.sensitive and not u.never_sensitive as sensitive, u.never_sensitive, p.community_id::text as community_id, p.poll_id::text as poll_id, p.place_id, p.edit_count, p.edited_at, p.reply_policy,
 		${replyRestricted(viewerId)} as reply_limited,
@@ -44,21 +55,17 @@ const select = (viewerId: string) => sql`
 		ru.id as reply_user_id, ru.screen_name as reply_screen_name,
 		${userCols(viewerId)},
 		-- staff can set the shown counts (admin panel); the lists behind them stay real
-		coalesce((p.count_overrides->>'likes')::int, greatest((p.remote_counts->>'likes')::int, (select count(*)::int from likes x where x.post_id = p.id and x.user_id not in ${SUSPENDED}))) as like_count,
+		${likeCount} as like_count,
 		coalesce((p.count_overrides->>'reposts')::int, greatest((p.remote_counts->>'reposts')::int, (select count(*)::int from reposts x where x.post_id = p.id and x.user_id not in ${SUSPENDED}))) as repost_count,
 		coalesce((p.count_overrides->>'bookmarks')::int, greatest((p.remote_counts->>'bookmarks')::int, (select count(*)::int from bookmarks x where x.post_id = p.id))) as bookmark_count,
-		coalesce((p.count_overrides->>'replies')::int, greatest((p.remote_counts->>'replies')::int, (select count(*)::int from posts x where x.reply_to_id = p.id and x.user_id not in ${SUSPENDED}))) as reply_count,
+		${replyCount} as reply_count,
 		coalesce((p.count_overrides->>'quotes')::int, greatest((p.remote_counts->>'quotes')::int, (select count(*)::int from posts x where x.quote_id = p.id and x.user_id not in ${SUSPENDED}))) as quote_count,
 		coalesce((p.count_overrides->>'views')::int, greatest((p.remote_counts->>'views')::int, (select count(*)::int from post_views x where x.post_id = p.id))) as view_count,
 		p.notice, p.circle_owner_id::text as circle_owner_id, (select c.screen_name from users c where c.id = p.circle_owner_id) as circle_owner,
 		exists (select 1 from likes x where x.post_id = p.id and x.user_id = ${viewerId}::bigint) as liked,
 		exists (select 1 from reposts x where x.post_id = p.id and x.user_id = ${viewerId}::bigint) as reposted,
 		exists (select 1 from bookmarks x where x.post_id = p.id and x.user_id = ${viewerId}::bigint) as bookmarked
-	from posts p
-	join users u on u.id = p.user_id and (not p.hidden or ${staffViewer(viewerId)}) and ${circleSeen(viewerId)}
-		and u.id not in ${protectedFor(viewerId)} and u.id not in ${suspendedFor(viewerId)}
-		and u.id not in (select blocker_id from blocks where blocked_id = ${viewerId}::bigint)
-		and ${protectedThreadSeen(viewerId)}
+	${visiblePosts(viewerId)}
 	left join posts rp on rp.id = p.reply_to_id
 	left join users ru on ru.id = coalesce(rp.user_id, p.reply_to_user_id)`;
 
@@ -424,8 +431,10 @@ export async function likerIds(viewerId: string, id: string, limit = 100): Promi
 	return rows.map((r: any) => r.id);
 }
 
-export async function repliesBelow(viewerId: string, id: string, limit = 1000): Promise<PostRow[]> {
-	const rows = await sql`${select(viewerId)} where p.id in (
+// only what threads.ts ranks by; hydratePosts loads the ones a page shows
+export async function repliesBelow(viewerId: string, id: string, limit = 1000): Promise<RankedPost[]> {
+	const rows = await sql`select p.id, p.reply_to_id, u.id as author_id, ${likeCount} as like_count, ${replyCount} as reply_count
+		${visiblePosts(viewerId)} where p.id in (
 			with recursive tree as (
 				select id, 1 as depth from posts where reply_to_id = ${id}::bigint
 				union all
@@ -433,10 +442,14 @@ export async function repliesBelow(viewerId: string, id: string, limit = 1000): 
 			) select id from tree limit ${limit})
 		and p.reply_hidden_at is null and p.user_id not in ${blockedFor(viewerId)} and p.user_id not in ${outOfView(viewerId)}
 		and p.user_id not in ${federatedHiddenFor(viewerId)} and not ${hasMutedWord(viewerId, "tweet_replies", sql`p.id`)}`;
-	return rows.map(toRow);
+	return rows.map((r: any) => ({ id: r.id, reply_to_id: r.reply_to_id, author: { id: r.author_id }, like_count: r.like_count, reply_count: r.reply_count }));
 }
 
-export const hydratePosts = (viewerId: string, posts: PostRow[]) => hydrate(viewerId, posts);
+export async function hydratePosts(viewerId: string, ids: string[]): Promise<Map<string, PostRow>> {
+	if (!ids.length) return new Map();
+	const rows = await sql`${select(viewerId)} where p.id = any(${sql.array(ids, "INT8")})`;
+	return new Map((await hydrate(viewerId, rows.map(toRow))).map((p) => [p.id, p]));
+}
 
 // Hide reply: only the author of the conversation's first post may hide a
 // reply in it, or show it again.
