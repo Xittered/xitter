@@ -7,14 +7,14 @@ import { isId, newId } from "./ids";
 import { cursorEntry, tweetEntry } from "./model";
 import { PUBLIC_ORIGIN } from "./config";
 import { mediaUrl, posterUrl } from "./media";
-import { PostError, folderPosts, originalPostId, setMark } from "./posts";
+import { PostError, type SavedMark, type SavedPage, folderPosts, originalPostId, setMark } from "./posts";
 
 type Vars = Record<string, any>;
 export const MAX_FOLDERS = 25;
 
-function readCursor(value: unknown): { at: string; id: string; sort: string } | undefined {
+function readCursor(value: unknown): (SavedMark & { sort: string }) | undefined {
 	if (value === undefined || value === null || value === "") return undefined;
-	if (typeof value !== "string" || value.length > 300) throw new PostError("Invalid folder cursor.", 214);
+	if (typeof value !== "string" || value.length > 300) throw new PostError("Invalid bookmarks cursor.", 214);
 	try {
 		const cursor = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
 		// Preserve Postgres microseconds: converting to Date would skip entries
@@ -25,8 +25,20 @@ function readCursor(value: unknown): { at: string; id: string; sort: string } | 
 		if (new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10) !== cursor.at.slice(0, 10)) throw new Error("cursor");
 		return cursor;
 	} catch {
-		throw new PostError("Invalid folder cursor.", 214);
+		throw new PostError("Invalid bookmarks cursor.", 214);
 	}
+}
+
+// One page of saved posts as timeline entries. Later pages sort below earlier
+// ones, so the Bottom cursor carries the sort index along with the position.
+export async function savedEntries(cursor: unknown, load: (before?: SavedMark) => Promise<SavedPage>) {
+	const before = readCursor(cursor);
+	const { posts, next } = await load(before);
+	const base = BigInt(before?.sort ?? newId());
+	const entries: unknown[] = posts.map((p, i) => tweetEntry(p, (base - BigInt(i) - 1n).toString()));
+	const bottom = (base - BigInt(posts.length) - 2n).toString();
+	if (next) entries.push(cursorEntry("Bottom", Buffer.from(JSON.stringify({ ...next, sort: bottom })).toString("base64url"), bottom));
+	return { entries, first: !before, more: !!next, base, bottom };
 }
 
 const folderId = (vars: Vars) => {
@@ -109,14 +121,7 @@ export const bookmarkFolderHandlers = {
 	},
 	BookmarkFolderTimeline: async (v: Viewer, vars: Vars) => {
 		const f = await mine(v.id, folderId(vars));
-		const before = readCursor(vars.cursor);
-		const { posts, next } = await folderPosts(v.id, f.id, 100, before);
-		const base = BigInt(before?.sort ?? newId());
-		const entries: unknown[] = posts.map((p, i) => tweetEntry(p, (base - BigInt(i) - 1n).toString()));
-		if (next) {
-			const sort = (base - BigInt(posts.length) - 2n).toString();
-			entries.push(cursorEntry("Bottom", Buffer.from(JSON.stringify({ ...next, sort })).toString("base64url"), sort));
-		}
+		const { entries } = await savedEntries(vars.cursor, (before) => folderPosts(v.id, f.id, 100, before));
 		return { data: { bookmark_collection_timeline: { timeline: { instructions: [{ type: "TimelineAddEntries", entries }], responseObjects: {} } } } };
 	},
 };

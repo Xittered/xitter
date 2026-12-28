@@ -7,7 +7,7 @@ import { delegationHandlers } from "./delegation";
 import { automationHandlers } from "./automation";
 import { GrokError, grokHandlers } from "./grok";
 import { analyticsHandlers } from "./analytics";
-import { bookmarkFolderHandlers } from "./bookmark-folders";
+import { bookmarkFolderHandlers, savedEntries } from "./bookmark-folders";
 import { communityHandlers } from "./communities";
 import { conversationSettings, replyControl, ReplyControlError } from "./reply-controls";
 import { countryDisplayName, countryName, regionName } from "./countries";
@@ -344,11 +344,12 @@ const pinReply = (on: boolean): Handler => async (viewer, vars) => {
 };
 
 const bookmarks: Handler = async (viewer, vars) => {
-	const posts = vars.cursor ? [] : await bookmarkedPosts(viewer.id);
-	const base = BigInt(newId());
-	const entries: unknown[] = posts.map((p, i) => tweetEntry(p, (base - BigInt(i) - 1n).toString()));
-	entries.push(cursorEntry("Top", "t0", base.toString()));
-	entries.push(cursorEntry("Bottom", "b0", (base - BigInt(posts.length) - 2n).toString()));
+	const count = Math.min(Math.max(Number(vars.count) || 20, 1), 100);
+	// "t0" and "b0" are the two ends of the list: nothing newer or older to add
+	const end = vars.cursor === "t0" || vars.cursor === "b0";
+	const { entries, first, more, base, bottom } = await savedEntries(end ? undefined : vars.cursor, async (before) => (end ? { posts: [] } : bookmarkedPosts(viewer.id, count, before)));
+	if (first) entries.push(cursorEntry("Top", "t0", base.toString()));
+	if (!more) entries.push(cursorEntry("Bottom", "b0", bottom));
 	return {
 		data: { bookmark_timeline_v2: { timeline: { instructions: [{ type: "TimelineAddEntries", entries }], responseObjects: {} } } },
 	};

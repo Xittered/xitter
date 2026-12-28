@@ -269,6 +269,7 @@ create table if not exists bookmarks (
 	primary key (user_id, post_id)
 );
 create index if not exists bookmarks_post_idx on bookmarks (post_id);
+create index if not exists bookmarks_page_idx on bookmarks (user_id, created_at desc, post_id desc);
 
 -- posts an account shows on its profile's Highlights tab
 create table if not exists highlights (
