@@ -100,6 +100,7 @@ jobs:
         run: |
           bun scripts/test-embed-privacy.ts
           bun scripts/test-poll-media-privacy.ts
+          bun scripts/test-federated-media-etag.ts
           bun scripts/test-media-finalization.ts
           bun scripts/test-media-upload-cap.ts
           bun scripts/test-public-api-chunked-media.ts

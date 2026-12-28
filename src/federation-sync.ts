@@ -636,7 +636,7 @@ function pullOnce(localId: string, poster: boolean): Promise<Uint8Array | undefi
 
 const memory = new Map<string, Uint8Array>();
 let memoryBytes = 0;
-function remember(key: string, body: Uint8Array) {
+export function remember(key: string, body: Uint8Array) {
 	if (body.length > MEMORY_CACHE / 4) return;
 	memory.set(key, body);
 	memoryBytes += body.length;
@@ -645,6 +645,15 @@ function remember(key: string, body: Uint8Array) {
 		memory.delete(k);
 		memoryBytes -= v.length;
 	}
+}
+
+// a Blob from memory has no time to tag it by, so it carries a hash of its
+// bytes, taken once for as long as they are held
+const hashes = new WeakMap<Uint8Array, string>();
+function memoryBlob(body: Uint8Array): Blob {
+	let contentHash = hashes.get(body);
+	if (!contentHash) hashes.set(body, (contentHash = Bun.hash(body).toString(36)));
+	return Object.assign(new Blob([body as Uint8Array<ArrayBuffer>]), { contentHash });
 }
 
 const DISK_CACHE = (Number(process.env.FEDERATION_MEDIA_DISK_CACHE_MB) || 1024) * 1024 * 1024;
@@ -687,14 +696,14 @@ export async function remoteMediaFile(localId: string, poster = false): Promise<
 	if (cached) {
 		memory.delete(key);
 		memory.set(key, cached);
-		return new Blob([cached as Uint8Array<ArrayBuffer>]);
+		return memoryBlob(cached);
 	}
 	const body = await pullOnce(localId, poster);
 	if (!body) return undefined;
 	if (!STORE_MEDIA) {
 		if (body.length > MEMORY_CACHE / 4) return cacheOnDisk(key, body);
 		remember(key, body);
-		return new Blob([body as Uint8Array<ArrayBuffer>]);
+		return memoryBlob(body);
 	}
 	mkdirSync(MEDIA_DIR, { recursive: true });
 	const temp = `${file}.part${newId()}`;
