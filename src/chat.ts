@@ -537,7 +537,10 @@ async function inbox(viewerId: string) {
 		where m.user_id = ${viewerId}::bigint and m.accepted and not m.archived
 		and exists (select 1 from chat_events e where e.conversation_id = m.conversation_id and e.seq > m.deleted_before)
 		order by (select max(seq) from chat_events e where e.conversation_id = m.conversation_id) desc nulls last limit 50`;
-	const [max] = await sql`select max(e.seq)::text as seq from chat_events e join chat_members m on m.conversation_id = e.conversation_id where m.user_id = ${viewerId}::bigint`;
+	// one index probe per conversation: max() over a join reads every event
+	const [max] = await sql`select max(l.seq)::text as seq from chat_members m
+		cross join lateral (select e.seq from chat_events e where e.conversation_id = m.conversation_id order by e.seq desc limit 1) l
+		where m.user_id = ${viewerId}::bigint`;
 	const [pending] = await sql`select count(*)::int as count from chat_members m where user_id = ${viewerId}::bigint and not accepted
 		and exists (select 1 from chat_events e where e.conversation_id = m.conversation_id and e.kind = 1 and not e.deleted and e.seq > m.deleted_before)`;
 	return {
