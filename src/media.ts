@@ -696,14 +696,13 @@ async function serveConversationVideo(id: string, viewer: Viewer): Promise<Respo
 	return new Response(conversationVideoMap(served.id, mediaUrl(served.id, served.mime), served.owner), { headers: { "content-type": "application/xml", "cache-control": cache, "x-content-type-options": "nosniff" } });
 }
 
-// a file the browser may keep is tagged by its size and time, which change
-// when the file is replaced
+// what the browser may keep is tagged by its size and, to change when it is
+// replaced, a file's time or the hash of bytes held only in memory
 function tagOf(served: Served, body: Blob, cache: string): { etag?: string } {
-	// a remote file kept only in memory has no time, so a same-size swap would
-	// keep its tag; those go untagged and are always sent whole
-	const time = (body as Blob & { lastModified?: number }).lastModified;
-	if (cache !== REVALIDATE || !time) return {};
-	return { etag: `"${served.id}-${body.size.toString(36)}-${time.toString(36)}"` };
+	const { lastModified, contentHash } = body as Blob & { lastModified?: number; contentHash?: string };
+	const version = contentHash ?? lastModified?.toString(36);
+	if (cache !== REVALIDATE || !version) return {};
+	return { etag: `"${served.id}-${body.size.toString(36)}-${version}"` };
 }
 const unchanged = (req: Request, headers: Record<string, string>) => !!headers.etag && req.headers.get("if-none-match") === headers.etag;
 
