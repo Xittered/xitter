@@ -90,6 +90,11 @@ try {
 	const aside2 = instructionsOf(await c("TweetDetail", { focalTweetId: root, cursor: cursorOf(backAndForth).value })).find((i) => i.type === "TimelineAddToModule");
 	check(JSON.stringify(aside2?.moduleItems.map(idOf)) === JSON.stringify([aside]), "the back-and-forth cursor brings the side reply", aside2?.moduleItems.map(idOf));
 
+	await sql`update posts set count_overrides = '{"likes": 99}'::jsonb where id = ${x1}::bigint`;
+	const boosted = threadOf(await c("TweetDetail", { focalTweetId: root }), r2);
+	check(JSON.stringify(tweetIds(boosted)) === JSON.stringify([r2, x1]), "a like count set by staff counts in the ranking too", tweetIds(boosted));
+	await sql`update posts set count_overrides = null where id = ${x1}::bigint`;
+
 	const mid = await c("TweetDetail", { focalTweetId: s2 });
 	const above = entriesOf(mid).filter((e: any) => e.entryId.startsWith("tweet-")).map((e: any) => e.entryId);
 	check(JSON.stringify(above) === JSON.stringify([`tweet-${root}`, `tweet-${s1}`, `tweet-${s2}`]), "opening the middle of a thread shows what it continues", above);

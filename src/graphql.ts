@@ -37,7 +37,7 @@ import { cachedTrends, searchPosts, searchUsers } from "./search";
 import { idTime, isId, newId } from "./ids";
 import { attachMedia } from "./media";
 import { type ThreadItem, cursorEntry, feedEntry, gridAppend, gridEntry, pinnedEntry, promotedEntry, showMoreThreadsEntry, threadEntry, threadItems, tombstoneEntry, tweetEntry, tweetResult, userEntry, userResult } from "./model";
-import { MORE_PER_PAGE, type Placed, THREADS_PER_PAGE, conversationThreads } from "./threads";
+import { MORE_PER_PAGE, type Placed, type RankedPost, THREADS_PER_PAGE, conversationThreads } from "./threads";
 import {
 	PostError,
 	ancestors,
@@ -253,13 +253,23 @@ const tweetDetail: Handler = async (viewer, vars) => {
 	const { roots, thread } = conversationThreads(focal, below, pinned);
 	const labelled = (it: Placed): ThreadItem =>
 		it.parent ? it : { ...it, pinned: it.post.id === pinned, ...(canPin ? { feedbackKey: it.post.id === pinned ? PIN_KEYS.Pinned : PIN_KEYS.Pinnable } : {}) };
+	// the ranked replies carry no text or author; load those for the ones going out
+	const load = async (items: Placed<RankedPost>[]) => {
+		const posts = await hydratePosts(viewer.id, items.map((it) => it.post.id));
+		// one deleted since the ranking drops out
+		return items.flatMap((it): Placed[] => {
+			const post = posts.get(it.post.id);
+			return post ? [{ ...it, post }] : [];
+		});
+	};
 	const threadsPage = async (offset: number, start: bigint) => {
 		let sort = start;
 		const threads = roots.slice(offset, offset + THREADS_PER_PAGE).map(thread);
-		await hydratePosts(viewer.id, threads.flatMap((t) => t.shown.map((s) => s.post)));
-		const page: unknown[] = threads.map((t) =>
-			threadEntry(t.root.id, t.shown.map(labelled), (sort--).toString(), t.rest.length ? { value: `thread:${t.root.id}:0`, after: t.shown[t.shown.length - 1].post.id } : undefined),
-		);
+		const loaded = new Map((await load(threads.flatMap((t) => t.shown))).map((it) => [it.post.id, it]));
+		const page: unknown[] = threads.flatMap((t) => {
+			const shown = t.shown.flatMap((s) => loaded.get(s.post.id) ?? []);
+			return shown.length ? [threadEntry(t.root.id, shown.map(labelled), (sort--).toString(), t.rest.length ? { value: `thread:${t.root.id}:0`, after: shown[shown.length - 1].post.id } : undefined)] : [];
+		});
 		if (roots.length > offset + THREADS_PER_PAGE) page.push(showMoreThreadsEntry(`threads:${offset + THREADS_PER_PAGE}:${sort - 1n}`, (sort--).toString()));
 		return page;
 	};
@@ -271,8 +281,7 @@ const tweetDetail: Handler = async (viewer, vars) => {
 		const offset = Number(from);
 		const root = roots.find((p) => p.id === rootId);
 		const rest = root ? thread(root).rest : [];
-		const items = rest.slice(offset, offset + MORE_PER_PAGE);
-		await hydratePosts(viewer.id, items.map((it) => it.post));
+		const items = await load(rest.slice(offset, offset + MORE_PER_PAGE));
 		const after = items[items.length - 1]?.post.id;
 		if (after)
 			instructions.push({
