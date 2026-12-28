@@ -109,7 +109,21 @@ for (const n of [1, 2]) {
 }
 const [profileOpen] = await sql`select count(*)::int as n from reports r join users u on u.id = r.user_id where u.screen_name = ${nameA} and r.post_id is null and r.reason like 'automod_%' and r.status = 'open'`;
 check("more profile edits keep one open report", profileOpen.n === 1, profileOpen);
-await a.form("/1.1/account/update_profile.json", { description: "testing xitter" });
+// the web dialog sends every field, so a website edit resubmits the same name and bio
+const kept = `CLAUDEMOD_VIOLATION kept bio ${Date.now()}`;
+await a.form("/1.1/account/update_profile.json", { description: kept });
+await settle();
+const [me] = await sql`select id::text, name from users where screen_name = ${nameA}`;
+const openProfile = async () => (await sql`select count(*)::int as n from reports where user_id = ${me.id}::bigint and post_id is null and reason like 'automod_%' and status = 'open'`)[0].n;
+await sql`update reports set status = 'dismissed' where user_id = ${me.id}::bigint and post_id is null and reason like 'automod_%' and status = 'open'`;
+await a.form("/1.1/account/update_profile.json", { name: me.name, description: kept, url: "https://example.com/" });
+await settle();
+check("an unchanged name and bio are not reviewed again", (await openProfile()) === 0);
+await a.form("/1.1/account/update_profile.json", { name: `x ${me.name}`.slice(0, 50), description: kept });
+await settle();
+check("a new name is reviewed", (await openProfile()) === 1);
+await a.form("/1.1/account/update_profile.json", { name: me.name, description: "testing xitter", url: "" });
+await settle();
 
 // clean up
 await sql`delete from reports where post_id = any(${sql.array(made.filter(Boolean), "INT8")}) or (reason like 'automod_%' and post_id is null and user_id = (select id from users where screen_name = ${nameA}))`;
