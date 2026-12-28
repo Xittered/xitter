@@ -99,9 +99,12 @@ export async function automodStrike(userId: string, hit: HateHit, where: keyof t
 	return escalate(userId, null, `automod ${hit.category} in ${where}`);
 }
 
-export async function badgeImage(id: string) {
+export async function badgeImage(id: string, req: Request) {
 	if (BigInt(id) > 9223372036854775807n) return new Response(null, { status: 404 });
 	const [badge] = await sql`select image, mime from custom_badges where id = ${id}::bigint`;
 	if (!badge) return new Response(null, { status: 404 });
-	return new Response(new Uint8Array(badge.image), { headers: { "content-type": badge.mime, "cache-control": "no-cache", "x-content-type-options": "nosniff" } });
+	// a badge image never changes once inserted, so its id names the bytes
+	const headers = { "content-type": badge.mime, "cache-control": "no-cache", etag: `"${id}"`, "x-content-type-options": "nosniff" };
+	if (req.headers.get("if-none-match") === headers.etag) return new Response(null, { status: 304, headers });
+	return new Response(new Uint8Array(badge.image), { headers });
 }

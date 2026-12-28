@@ -118,16 +118,16 @@ const PAGE_CSP = "connect-src 'self' blob: data:; font-src 'self'";
 
 // the instance's own files (logo, icons), open to everyone since the sign-in page uses them
 const PUBLIC_DIR = process.env.PUBLIC_DIR ?? "public";
-async function servePublic(p: string): Promise<Response> {
+async function servePublic(p: string, req: Request): Promise<Response> {
 	const name = p.slice("/public/".length);
 	const badge = /^badge-(\d{1,19})\.png$/.exec(name);
-	if (badge) return badgeImage(badge[1]);
+	if (badge) return badgeImage(badge[1], req);
 	const sticker = /^sticker-(\d{1,19})\.(png|gif|webp)$/.exec(name);
 	if (sticker) return stickerImage(sticker[1]);
 	const hashflag = /^hashflag-(\d{1,19})\.(json|png|gif|webp)$/.exec(name);
 	if (hashflag) return hashflagAsset(hashflag[1], hashflag[2]);
 	const card = /^card-(\d{1,19})\.img$/.exec(name);
-	if (card) return cardImage(card[1]);
+	if (card) return cardImage(card[1], req);
 	const flag = /^flag-([a-z]+(?:-[a-z]{2})?)\.svg$/.exec(name);
 	if (flag) {
 		const svg = await flagSvg(flag[1]);
@@ -601,8 +601,8 @@ async function route(req: Request): Promise<Response | undefined> {
 		if (code) headers.append("set-cookie", `xitter_invite=${encodeURIComponent(code)}; Path=/; Max-Age=86400; SameSite=Lax; HttpOnly`);
 		return new Response(null, { status: 302, headers });
 	}
-	if (p.startsWith("/public/") && !p.startsWith("/public/steam/")) return servePublic(p);
-	if (p === "/favicon.ico") return servePublic("/public/favicon.png");
+	if (p.startsWith("/public/") && !p.startsWith("/public/steam/")) return servePublic(p, req);
+	if (p === "/favicon.ico") return servePublic("/public/favicon.png", req);
 	if (p === "/sw.js") return new Response(SERVICE_WORKER, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" } });
 	if (p === "/manifest.json") return manifest();
 

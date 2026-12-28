@@ -45,11 +45,14 @@ export async function listCards() {
 	return sql`select ${cols}, hidden, ends_at, position from explore_cards order by position, created_at desc`;
 }
 
-export async function cardImage(id: string) {
+export async function cardImage(id: string, req: Request) {
 	if (!isId(id)) return new Response(null, { status: 404 });
 	const [c] = await sql`select image, image_mime from explore_cards where id = ${id}::bigint and image is not null`;
 	if (!c) return new Response(null, { status: 404 });
-	return new Response(new Uint8Array(c.image), { headers: { "content-type": c.image_mime, "cache-control": "no-cache", "x-content-type-options": "nosniff" } });
+	// staff can replace the picture under the same URL, so the tag comes from the bytes
+	const headers = { "content-type": c.image_mime, "cache-control": "no-cache", etag: `"${Bun.hash(c.image).toString(36)}"`, "x-content-type-options": "nosniff" };
+	if (req.headers.get("if-none-match") === headers.etag) return new Response(null, { status: 304, headers });
+	return new Response(new Uint8Array(c.image), { headers });
 }
 
 const text = (v: unknown, max: number, what: string, required = false) => {

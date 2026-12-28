@@ -57,6 +57,16 @@ try {
 	check("and says what and when", n?.title === "Launch day" && n.supportingText === "The rocket went up" && n.timeString.startsWith("Space · "));
 	const img = await fetch(`${origin}/public/card-${news.id}.img`, { headers: viewer.headers });
 	check("the picture is served", img.status === 200 && (img.headers.get("content-type") ?? "").startsWith("image/"));
+	const tag = img.headers.get("etag") ?? "";
+	const again = () => fetch(`${origin}/public/card-${news.id}.img`, { headers: { ...viewer.headers, "if-none-match": tag } });
+	const cached = await again();
+	check("an unchanged picture is not sent again", cached.status === 304 && (await cached.arrayBuffer()).byteLength === 0, cached.status);
+	const card = { id: news.id, kind: "news", title: "Launch day", summary: "The rocket went up", category: "Space", query: "#launch", position: 0 };
+	await staff.admin("saveCard", { ...card, image: Buffer.concat([readFileSync(imagePath), Buffer.from([0])]).toString("base64") });
+	const replaced = await again();
+	check("a replaced one is", replaced.status === 200 && replaced.headers.get("etag") !== tag, replaced.status);
+	await staff.admin("saveCard", { ...card, removeImage: true });
+	check("a removed one is gone, cached or not", (await again()).status === 404);
 	const ev = s?.score_event;
 	check("the sports card has a scoreboard", ev?.eventState === "Completed" && ev.participants.map((p: any) => `${p.fullName} ${p.score}`).join(", ") === "Reds 2, Blues 1", ev);
 	check("with the winner", ev?.winnerId === ev?.participants[0].id);
