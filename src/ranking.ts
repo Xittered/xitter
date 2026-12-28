@@ -177,8 +177,8 @@ async function rank(viewerId: string, asOf: string): Promise<Ranked> {
 	const rows = await sql`
 		with candidates as (
 			select f.*, (select x.user_id from posts x where x.id = f.post_id) as original_author
-			from feed_items f
-			where not f.is_reply and f.item_id <= ${asOf}::bigint and ${homeHidden(viewerId)} and ${communityVisible(viewerId)}
+			from feed_entries f
+			where not f.ad_only and not f.is_reply and f.item_id <= ${asOf}::bigint and ${homeHidden(viewerId)} and ${communityVisible(viewerId)}
 				-- "Visibility limited" (staff's Fosnr label): never recommended
 				and (select x.notice->>'type' from posts x where x.id = f.post_id) is distinct from 'Fosnr'
 				and not ${unwantedTopicMatch(viewerId, sql`f.post_id`, sql`(select x.user_id from posts x where x.id = f.post_id)`)}
