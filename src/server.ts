@@ -31,7 +31,7 @@ import { serveScanCopy, startMediaScan } from "./media-scan";
 import { resumeVideos } from "./video";
 import { livePipeline, restRoute } from "./rest";
 import { adaptiveRoute, legacyOperation } from "./adaptive";
-import { bootScript, shell } from "./shell";
+import { bootScript, runtimeScript, shell } from "./shell";
 import { platformSource } from "./platforms";
 import { badgeImage, expireSanctions } from "./moderation";
 import { appealRoute, noticesApi, noticesPage, suspendedPage } from "./staff-notices";
@@ -481,7 +481,7 @@ async function route(req: Request): Promise<Response | undefined> {
 	if (p.startsWith("/federation/superadmin/api/")) return superadminApi(req, url);
 	// /i/xitter/* holds Xitter's own static files, served before sign-in and
 	// rate limits: avatar decoration images, the locally cached Google Fonts and
-	// the page's own scripts (shell.ts bootScript).
+	// the page's own scripts (shell.ts bootScript, runtimeScript).
 	// Everything else under this prefix 404s on purpose. Without that line an
 	// unknown or missing file here (a font that failed to download, a stale
 	// decoration link) would fall through to the client shell and come back as
@@ -500,8 +500,8 @@ async function route(req: Request): Promise<Response | undefined> {
 			return h.ok ? undefined : limitedResponse(h);
 		});
 	}
-	if (p.startsWith("/i/xitter/boot-")) {
-		const body = bootScript(p);
+	if (p.startsWith("/i/xitter/boot-") || p.startsWith("/i/xitter/runtime-")) {
+		const body = bootScript(p) ?? runtimeScript(p);
 		if (!body) return new Response("not found", { status: 404 });
 		const headers = { "content-type": MIME.js, "cache-control": "public, max-age=31536000, immutable", vary: "accept-encoding" };
 		const encoding = acceptedEncoding(req);

@@ -5,7 +5,7 @@ import { GUEST_CSS, termsPopup } from "./guest-home";
 import { BEE } from "./bee-icon";
 import { grokName } from "./grok";
 import type { User, Viewer } from "./auth";
-import { loadBuild } from "./build";
+import { clientBuilds, loadBuild } from "./build";
 import { NAME_MAX, feature, settings } from "./settings";
 import { postLimitFor } from "./textlen";
 import { CONVERSATION_CARD_CSS, CONVERSATION_CARD_SCRIPT } from "./conversation-card-ui";
@@ -303,9 +303,6 @@ const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 // JSON placed inside a <script> must not be able to close it
 const inline = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 
-// per build: an instance can serve more than one (build.ts clientBuilds)
-const runtimes = new Map<string, string>();
-
 // Xitter's own scripts are the same on every page (one set signed in, one
 // signed out), so they come as a file the browser keeps instead of 130 KB
 // inside every page. Its address carries a hash of it (bootScript).
@@ -340,6 +337,33 @@ const boots = () =>
 	}));
 const bootFor = (signedIn: boolean) => boots()[signedIn ? 1 : 0];
 export const bootScript = (path: string): Buffer | undefined => boots().find((b) => b.path === path)?.body;
+
+// The client's webpack runtime comes as a file too. One per loaded build (an
+// instance can serve several, build.ts clientBuilds); the files of builds since
+// re-pinned stay, for pages still on their way to asking.
+type Loaded = NonNullable<ReturnType<typeof loadBuild>>;
+const runtimes = new WeakMap<Loaded, { text: string; path: string }>();
+const runtimeFiles = new Map<string, Buffer>();
+function runtimeOf(loaded: Loaded) {
+	let out = runtimes.get(loaded);
+	if (!out) {
+		const text = patchText(loaded.runtime);
+		const body = Buffer.from(text);
+		out = { text, path: `/i/xitter/runtime-${Bun.hash(body).toString(36)}.js` };
+		runtimes.set(loaded, out);
+		runtimeFiles.set(out.path, body);
+	}
+	return out;
+}
+export function runtimeScript(path: string): Buffer | undefined {
+	// asked for before any page was rendered, as after a restart
+	if (!runtimeFiles.has(path))
+		for (const { dir } of clientBuilds()) {
+			const loaded = loadBuild(dir);
+			if (loaded) runtimeOf(loaded);
+		}
+	return runtimeFiles.get(path);
+}
 
 // Both clients keep their state in IndexedDB "localforage", in shapes the
 // other can't read: the 2020 client waits forever on a blank page over what
@@ -403,12 +427,8 @@ export function shell(user: User | null, multi = false, inCommunity = false, edu
 	const clientTheme = theme ? themeForClient(theme) : null;
 	const loaded = loadBuild();
 	if (!loaded) return undefined;
-	const { build, runtime } = loaded;
-	let runtimeText = runtimes.get(build.sha);
-	if (runtimeText === undefined) {
-		if (runtimes.size > 8) runtimes.clear();
-		runtimes.set(build.sha, (runtimeText = patchText(runtime)));
-	}
+	const { build } = loaded;
+	const runtime = runtimeOf(loaded);
 	// the chat build's address is ours (the rest of the metadata stays as captured:
 	// the client decides from it where its csrf header goes)
 	const chatBuild = build.meta.xchatEmbedBuild;
@@ -428,7 +448,7 @@ ${impersonating(user)}</head><body>${impersonatingBanner(user)}<div id="react-ro
 <script>window.__INITIAL_STATE__=${inline(withFlash(onBase(build.stateBase, initialState(user, build.featureSwitch, inCommunity, educationFlags, accent)), flash))};window.__META_DATA__=${inline(meta)};</script>
 ${user ? `<script>window.__XITTER_MENU__=${inline(oldMenu(links))};window.__XITTER_GBEE__=${inline(feature("grok") ? grokName() : null)};${OLD_BEE}${OLD_PAGES}${OLD_TABS}</script>` : ""}
 <script id="nonce-csp"></script>
-<script>${runtimeText}</script>
+<script>${runtime.text}</script>
 <script>${oldLoader(build.sha, build.scripts.map((p) => `${PUBLIC_ORIGIN}/abs${p}`))}</script>
 </body></html>`;
 	return `<!DOCTYPE html><html dir="ltr" lang="en"${theme ? ` data-xitter-theme="${esc(theme.id)}"` : ""} data-xitter-accent="${esc(accent.kind === "named" ? accent.id : "custom")}"><head><meta charset="utf-8" />
@@ -453,7 +473,7 @@ ${impersonating(user)}</head><body>${impersonatingBanner(user)}<div id="react-ro
 <script>window.__XITTER__=${inline({ ...flagPickerData(user?.flag ?? null), ...pronounsData(user), classicDetail: !!user?.classic_post_details, cap: settings().signup_mode !== "closed", circles: !!user && feature("circles"), tidy: tidyData(links), theme: clientTheme, look: clientLook(look, accent), accent: clientLook(look, accent).accent, themeColor: themeColorOf(accent), themePresets: swatches(), pageChrome: pageChromeCss(paint), steamMotion: steamMotion(paint), ...(user && csrf ? { csrf } : {}) })};</script>
 <script src="${bootFor(!!user).path}"></script>
 <script id="nonce-csp"></script>
-<script>${runtimeText}</script>
+<script src="${runtime.path}"></script>
 <script>${markBuild(build.sha)}</script>
 ${scripts}
 </body></html>`;
