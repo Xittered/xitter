@@ -460,11 +460,26 @@ export async function hasHiddenReplies(rootId: string): Promise<boolean> {
 	return !!r;
 }
 
-export async function bookmarkedPosts(viewerId: string, limit = 100): Promise<PostRow[]> {
-	const rows = await sql`${select(viewerId)}
+// where the next page of saved posts starts; the time keeps Postgres' microseconds
+export type SavedMark = { at: string; id: string };
+export type SavedPage = { posts: PostRow[]; next?: SavedMark };
+
+// rows carry saved_at, one more of them than the page holds
+async function savedPage(viewerId: string, rows: any[], limit: number): Promise<SavedPage> {
+	const page = rows.slice(0, limit);
+	const last = page.at(-1);
+	return { posts: await hydrate(viewerId, page.map(toRow)), ...(rows.length > limit && last ? { next: { at: last.saved_at, id: String(last.id) } } : {}) };
+}
+
+export async function bookmarkedPosts(viewerId: string, limit = 100, before?: SavedMark): Promise<SavedPage> {
+	const rows = await sql`with page as (${select(viewerId)}
 		join bookmarks b on b.post_id = p.id and b.user_id = ${viewerId}::bigint
-		order by b.created_at desc limit ${limit}`;
-	return hydrate(viewerId, rows.map(toRow));
+		${before ? sql`where (b.created_at, b.post_id) < (${before.at}::timestamptz, ${before.id}::bigint)` : sql``}
+		order by b.created_at desc, b.post_id desc limit ${limit + 1})
+		select page.*, b.created_at::text as saved_at from page
+		join bookmarks b on b.post_id = page.id and b.user_id = ${viewerId}::bigint
+		order by b.created_at desc, b.post_id desc`;
+	return savedPage(viewerId, rows, limit);
 }
 
 export async function highlightedPosts(viewerId: string, userId: string, limit = 100): Promise<PostRow[]> {
@@ -485,19 +500,16 @@ export async function setHighlight(userId: string, postId: string, on: boolean):
 	return true;
 }
 
-export async function folderPosts(viewerId: string, folderId: string, limit = 100, before?: { at: string; id: string }): Promise<{ posts: PostRow[]; next?: { at: string; id: string } }> {
+export async function folderPosts(viewerId: string, folderId: string, limit = 100, before?: SavedMark): Promise<SavedPage> {
 	const rows = await sql`with page as (${select(viewerId)}
 		join bookmark_folder_posts f on f.post_id = p.id and f.folder_id = ${folderId}::bigint
 		join bookmark_folders bf on bf.id = f.folder_id and bf.user_id = ${viewerId}::bigint
 		${before ? sql`where (f.created_at, f.post_id) < (${before.at}::timestamptz, ${before.id}::bigint)` : sql``}
 		order by f.created_at desc, f.post_id desc limit ${limit + 1})
-		select page.*, f.created_at::text as folder_created_at from page
+		select page.*, f.created_at::text as saved_at from page
 		join bookmark_folder_posts f on f.post_id = page.id and f.folder_id = ${folderId}::bigint
 		order by f.created_at desc, f.post_id desc`;
-	const more = rows.length > limit;
-	const page = rows.slice(0, limit);
-	const last = page.at(-1);
-	return { posts: await hydrate(viewerId, page.map(toRow)), ...(more && last ? { next: { at: last.folder_created_at, id: String(last.id) } } : {}) };
+	return savedPage(viewerId, rows, limit);
 }
 
 export async function likedPosts(viewerId: string, userId: string, limit = 100): Promise<PostRow[]> {
