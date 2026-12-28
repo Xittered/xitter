@@ -25,6 +25,8 @@ const due = (setting: string, column: "activity_mailed_at" | "messages_mailed_at
 	sql`select u.id::text, u.screen_name, u.email, u.notifications_seen_at, u.${sql(column)} as mailed_at, u.${sql(checked)} as checked_at from users u
 		where u.email is not null and u.status = 'active' and (u.email_settings->>${setting})::boolean is true
 			and (u.last_seen_at is null or u.last_seen_at < now() - make_interval(mins => ${AWAY_MINUTES}))
+			-- users.last_seen_at only moves at sign-in; requests move the session's
+			and not exists (select 1 from sessions s where s.user_id = u.id and s.last_seen_at > now() - make_interval(mins => ${AWAY_MINUTES}))
 			and (u.${sql(column)} is null or u.${sql(column)} < now() - make_interval(hours => ${EVERY_HOURS}))`;
 
 // An account with nothing to mail stays due, and each pass asked again about
