@@ -149,8 +149,11 @@ export async function updateProfileText(viewer: Viewer, f: Record<string, string
 		if (hasBlockedPhrase(value)) return "Your profile contains a phrase this instance doesn't allow.";
 		changes[column] = value;
 	}
-	if (Object.keys(changes).length) await sql`update users set ${sql(changes)} where id = ${viewer.id}::bigint`;
-	if ("name" in changes || "bio" in changes) queueReview("profile", viewer.id);
+	if (!Object.keys(changes).length) return null;
+	const [before] = await sql`select name, bio from users where id = ${viewer.id}::bigint`;
+	await sql`update users set ${sql(changes)} where id = ${viewer.id}::bigint`;
+	// the web dialog sends every field: a review costs money and can re-file a dismissed report
+	if (["name", "bio"].some((c) => c in changes && changes[c] !== (before?.[c] ?? ""))) queueReview("profile", viewer.id);
 	return null;
 }
 
