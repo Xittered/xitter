@@ -1,7 +1,14 @@
+# Docker keeps json-file logs forever unless told otherwise
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
 services:
   database:
     image: postgres:18-bookworm
     restart: unless-stopped
+    logging: *logging
     env_file: ./realm.env
     volumes:
       - records:/var/lib/postgresql
@@ -13,6 +20,7 @@ services:
   realm:
     build: .
     restart: unless-stopped
+    logging: *logging
     env_file: ./realm.env
     command: ["-provider", "postgres", "-port", "8580"]
     ports:
@@ -23,6 +31,7 @@ services:
   verify:
     image: oven/bun:1.4.4
     profiles: ["verify"]
+    logging: *logging
     env_file: ./realm.env
     environment:
       TEST_JUICEBOX_URL: http://realm:8580/

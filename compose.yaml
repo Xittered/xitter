@@ -3,10 +3,17 @@
 #   docker compose up -d --build       (add --profile keybackup for chat key backup,
 #                                       --profile bee for the buzzing Grok brain,
 #                                       --profile updater for "Update automatically")
+# Docker keeps json-file logs forever unless told otherwise
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
 services:
   app:
     build: .
     restart: unless-stopped
+    logging: *logging
     env_file: .env
     environment:
       DATABASE_URL: postgres://xitter:${POSTGRES_PASSWORD:?run docker/env.sh first}@${DB_HOST:-db}:${DB_PORT:-5432}/xitter
@@ -25,6 +32,7 @@ services:
   db:
     image: postgres:18-bookworm
     restart: unless-stopped
+    logging: *logging
     command:
       - postgres
       - -c
@@ -51,6 +59,7 @@ services:
     profiles: ["sqlpool"]
     build: docker/pgbouncer
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run docker/env.sh first}
       POOL_SIZE: ${PGBOUNCER_POOL_SIZE:-20}
@@ -68,6 +77,7 @@ services:
     profiles: ["keybackup"]
     build: deploy/juicebox
     restart: unless-stopped
+    logging: *logging
     command: ["-provider", "postgres", "-port", "8580"]
     environment:
       DATABASE_URL: postgres://juicebox:${REALM_DB_PASSWORD:?run docker/env.sh first}@realm-db:5432/juicebox
@@ -80,6 +90,7 @@ services:
     profiles: ["keybackup"]
     image: postgres:18-bookworm
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: juicebox
       POSTGRES_DB: juicebox
@@ -96,6 +107,7 @@ services:
     profiles: ["bee"]
     image: ghcr.io/ggml-org/llama.cpp:server
     restart: unless-stopped
+    logging: *logging
     command: ["--hf-repo", "schizophyllume/BeeLLM", "--hf-file", "${BEE_FILE:-mood/BeeLLM-Scintilla-50M.gguf}", "-c", "4096", "--host", "0.0.0.0", "--port", "8080", "-t", "2", "--parallel", "2"]
     volumes:
       - bee:/root/.cache
@@ -105,6 +117,7 @@ services:
     profiles: ["updater"]
     image: docker:28-cli
     restart: unless-stopped
+    logging: *logging
     entrypoint: ["/bin/sh", "/repo/docker/updater.sh"]
     volumes:
       - .:/repo
