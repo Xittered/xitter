@@ -318,7 +318,7 @@ export type FeedQuery = {
 	after?: string;
 };
 
-// Conditions on feed_items rows (aliased f). Blocked accounts never show, either
+// Conditions on feed_entries rows (aliased f). Blocked accounts never show, either
 // as author or reposter; muted ones and muted words only leave the home feeds.
 // A profile stays readable to the one who blocked it ("View posts"), never to the blocked.
 const originalAuthor = () => sql`(select x.user_id from posts x where x.id = f.post_id)`;
@@ -331,7 +331,7 @@ export const homeHidden = (viewerId: string) => sql`f.author_id not in ${blocked
 	and f.author_id not in ${federatedHiddenFor(viewerId)} and ${originalAuthor()} not in ${federatedHiddenFor(viewerId)}
 	and not ${hasMutedWord(viewerId, "home_timeline", sql`f.post_id`)}
 	and (f.reposter_id is null or f.reposter_id not in (select target_id from repost_mutes where user_id = ${viewerId}::bigint))`;
-// posts of a community show outside it only to its members (f is feed_items)
+// posts of a community show outside it only to its members (f is feed_entries)
 export const communityVisible = (viewerId: string) => sql`((select x.community_id from posts x where x.id = f.post_id) is null
 	or (select x.community_id from posts x where x.id = f.post_id) in (select community_id from community_members where user_id = ${viewerId}::bigint))`;
 
@@ -372,16 +372,16 @@ export async function feed(q: FeedQuery): Promise<FeedItem[]> {
 	const circleFilter = sql`(select ${home ? circleMember(q.viewerId, sql`x`) : circleSeen(q.viewerId, sql`x`)} from posts x where x.id = f.post_id)`;
 	const hidden = home ? ("list" in q.authors || "community" in q.authors ? homeHidden(q.viewerId) : sql`${homeHidden(q.viewerId)} and ${listMuted(q.viewerId)}`) : profileHidden(q.viewerId);
 	const rows = q.after
-		? await sql`select * from feed_items f where ${authorFilter} and ${kindFilter} and ${replyFilter} and ${mediaFilter} and ${articleFilter} and ${communityFilter} and ${circleFilter} and ${hidden} and f.item_id > ${q.after}::bigint
+		? await sql`select * from feed_entries f where not f.ad_only and ${authorFilter} and ${kindFilter} and ${replyFilter} and ${mediaFilter} and ${articleFilter} and ${communityFilter} and ${circleFilter} and ${hidden} and f.item_id > ${q.after}::bigint
 			order by f.item_id asc limit ${q.limit}`
-		: await sql`select * from feed_items f where ${authorFilter} and ${kindFilter} and ${replyFilter} and ${mediaFilter} and ${articleFilter} and ${communityFilter} and ${circleFilter} and ${hidden} and f.item_id < ${q.before ?? NO_LIMIT}::bigint
+		: await sql`select * from feed_entries f where not f.ad_only and ${authorFilter} and ${kindFilter} and ${replyFilter} and ${mediaFilter} and ${articleFilter} and ${communityFilter} and ${circleFilter} and ${hidden} and f.item_id < ${q.before ?? NO_LIMIT}::bigint
 			order by f.item_id desc limit ${q.limit}`;
 	if (q.after) rows.reverse();
 
 	return itemsFromRows(q.viewerId, rows);
 }
 
-// feed_items rows (aliased f) as feed entries, in the order given
+// feed_entries rows (aliased f) as feed entries, in the order given
 export async function itemsFromRows(viewerId: string, rows: any[]): Promise<FeedItem[]> {
 	const [posts, reposters] = await Promise.all([
 		postsByIds(viewerId, [...new Set(rows.map((r: any) => r.post_id as string))] as string[]),

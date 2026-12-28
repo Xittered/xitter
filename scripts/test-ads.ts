@@ -4,7 +4,8 @@ import { adActions } from "../src/ads-admin";
 import { AdError, VIEWS_PER_DAY, adStats, cancelAd, chargeView, createAd, endExpiredAds, estimateViews, extendAd, myAds, pauseAd, pickAd, priceFor } from "../src/ads";
 import { sql } from "../src/db";
 import { newId } from "../src/ids";
-import { createPost, repost } from "../src/posts";
+import { createPost, feed, repost } from "../src/posts";
+import { rankedFeed } from "../src/ranking";
 import { loadSettings, setSetting, settings } from "../src/settings";
 
 const database = new URL(process.env.DATABASE_URL ?? "postgres://localhost/xitter");
@@ -100,9 +101,16 @@ try {
 	const [hiddenPost] = await sql`select ad_only, text from posts where id = ${hiddenRun.postId}::bigint`;
 	assert.equal(hiddenPost.ad_only, true);
 	assert.equal(hiddenPost.text, "Only as an ad\n\nhttps://example.com/thing", "the link goes under the text");
-	const inFeeds = (await sql`select post_id::text from feed_items where author_id = ${people.alice}::bigint`).map((r: any) => r.post_id);
+	// the newest-first and the newer-than queries of feed(), and the ranked feed
+	const shown = async (user: string) => {
+		const q = { viewerId: people.bob, authors: { user }, replies: true, kinds: "both" as const, limit: 40 };
+		return [...(await feed(q)), ...(await feed({ ...q, after: "0" }))].map((i) => i.post.id);
+	};
+	const rankedIds = async () => (await rankedFeed(people.bob, { asOf: newId(), offset: 0, limit: 1000 })).items.map((i) => i.post.id);
+	const inFeeds = await shown(people.alice);
 	assert(!inFeeds.includes(hiddenRun.postId), "an ad-only post stays out of profiles and timelines");
 	assert(inFeeds.includes(openRun.postId), "a post for everyone shows like any other");
+	assert(!(await rankedIds()).includes(hiddenRun.postId), "nor is it recommended");
 	const [stats] = await sql`select posts from user_stats where user_id = ${people.alice}::bigint`;
 	assert.equal(stats.posts, 1, "an ad-only post isn't counted on the profile");
 	await sql`delete from posts where id = ${hiddenRun.postId}::bigint`;
@@ -129,8 +137,7 @@ try {
 	await refused(repost(people.bob, second2), Error, /Ads can't be reposted/);
 	await refused(createPost(people.bob, "look", { quoteId: second2 }), Error, /Ads can't be quoted/);
 	await sql`insert into reposts (id, user_id, post_id) values (${newId()}::bigint, ${people.bob}::bigint, ${second2}::bigint)`;
-	const viaRepost = await sql`select 1 from feed_items where post_id = ${second2}::bigint`;
-	assert.equal(viaRepost.length, 0, "an ad-only post never reaches timelines through a repost");
+	assert(![...(await shown(people.bob)), ...(await rankedIds())].includes(second2), "an ad-only post never reaches timelines through a repost");
 	const [afterViews] = await sql`select views, spent_milli::bigint as milli from ads where id = ${hidden.id}::bigint`;
 	assert.equal(afterViews.views, 1, "a second view within the hour costs nothing");
 	assert(Number(afterViews.milli) > 0, "a view is charged");

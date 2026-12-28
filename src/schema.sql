@@ -319,15 +319,18 @@ create index if not exists reposts_user_idx on reposts (user_id, id desc);
 
 -- posts and reposts as one ordered stream; a repost's own id places it in time
 alter table posts add column if not exists ad_only boolean not null default false;
-create or replace view feed_items as
+-- A where clause in either arm stops Postgres flattening the union (every feed
+-- then reads and sorts all rows), so readers must filter "not ad_only" themselves.
+-- Not named feed_items: older code could not replace a view with an extra column.
+create or replace view feed_entries as
 	select p.id as item_id, p.id as post_id, null::bigint as reposter_id, p.user_id as author_id,
-		p.reply_to_id is not null as is_reply, p.created_at
+		p.reply_to_id is not null as is_reply, p.created_at, p.ad_only
 	from posts p
-	where not p.ad_only
 	union all
-	select r.id, r.post_id, r.user_id, r.user_id, false, r.created_at
-	from reposts r
-	where not exists (select 1 from posts x where x.id = r.post_id and x.ad_only);
+	select r.id, r.post_id, r.user_id, r.user_id, false, r.created_at,
+		(select x.ad_only from posts x where x.id = r.post_id)
+	from reposts r;
+drop view if exists feed_items;
 create index if not exists posts_top_level_idx on posts (id) where reply_to_id is null;
 
 -- videos: converted after upload; 'processing' until ffmpeg is done

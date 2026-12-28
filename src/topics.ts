@@ -30,7 +30,7 @@ export function cleanKeywords(input: unknown): string[] {
 const pattern = sql`('(^|[^[:alnum:]_])#?(' || array_to_string(t.keywords, '|') || ')([^[:alnum:]_]|$)')`;
 const matches = (postId: ReturnType<typeof sql>) => sql`(select x.text from posts x where x.id = ${postId}) ~* ${pattern}`;
 
-// For ranking (f is feed_items): the post matches a topic the viewer follows
+// For ranking (f is feed_entries): the post matches a topic the viewer follows
 export const followedTopicMatch = (viewerId: string, postId: ReturnType<typeof sql>) =>
 	sql`exists (select 1 from topics t join topic_follows tf on tf.topic_id = t.id and tf.user_id = ${viewerId}::bigint where ${matches(postId)})`;
 // ...and a post from someone they don't follow that matches a topic they're not interested in
