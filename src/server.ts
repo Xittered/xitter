@@ -118,7 +118,19 @@ const PAGE_CSP = "connect-src 'self' blob: data:; font-src 'self'";
 
 // the instance's own files (logo, icons), open to everyone since the sign-in page uses them
 const PUBLIC_DIR = process.env.PUBLIC_DIR ?? "public";
-async function servePublic(p: string): Promise<Response> {
+// kept by the browser but asked about each time, since an upload replaces a file
+// under the same name; video is left out, as Bun ignores If-Range on a file
+function publicFile(req: Request, file: Bun.BunFile, type?: string): Response {
+	const headers: Record<string, string> = { "cache-control": "no-cache", ...(type ? { "content-type": type } : {}) };
+	if (!file.type.startsWith("video/")) {
+		headers.etag = `"${file.size.toString(36)}-${file.lastModified.toString(36)}"`;
+		// a proxy that compresses hands the tag back as W/"..."
+		if (req.headers.get("if-none-match")?.includes(headers.etag)) return new Response(null, { status: 304, headers });
+	}
+	return new Response(file, { headers });
+}
+
+async function servePublic(req: Request, p: string): Promise<Response> {
 	const name = p.slice("/public/".length);
 	const badge = /^badge-(\d{1,19})\.png$/.exec(name);
 	if (badge) return badgeImage(badge[1]);
@@ -139,10 +151,10 @@ async function servePublic(p: string): Promise<Response> {
 	if (!/^[\w.-]+\.(png|svg|ico|webp|webm|mp4)$/.test(name)) return new Response("not found", { status: 404 });
 	// a logo uploaded in the admin panel replaces the shipped one
 	const uploaded = brandingFile(name);
-	if (uploaded && (await uploaded.file.exists())) return new Response(uploaded.file, { headers: { "content-type": uploaded.type, "cache-control": "no-cache" } });
+	if (uploaded && (await uploaded.file.exists())) return publicFile(req, uploaded.file, uploaded.type);
 	const file = Bun.file(`${PUBLIC_DIR}/${name}`);
 	if (!(await file.exists())) return new Response("not found", { status: 404 });
-	return new Response(file, { headers: { "cache-control": "no-cache" } });
+	return publicFile(req, file);
 }
 
 const API_PREFIX = /^\/(i\/api\/|i\/jfapi\/|i\/media\/|1\.1\/|2\/|v2\/|graphql\/|fleets\/|live_pipeline\/)/;
@@ -601,8 +613,8 @@ async function route(req: Request): Promise<Response | undefined> {
 		if (code) headers.append("set-cookie", `xitter_invite=${encodeURIComponent(code)}; Path=/; Max-Age=86400; SameSite=Lax; HttpOnly`);
 		return new Response(null, { status: 302, headers });
 	}
-	if (p.startsWith("/public/") && !p.startsWith("/public/steam/")) return servePublic(p);
-	if (p === "/favicon.ico") return servePublic("/public/favicon.png");
+	if (p.startsWith("/public/") && !p.startsWith("/public/steam/")) return servePublic(req, p);
+	if (p === "/favicon.ico") return servePublic(req, "/public/favicon.png");
 	if (p === "/sw.js") return new Response(SERVICE_WORKER, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" } });
 	if (p === "/manifest.json") return manifest();
 
