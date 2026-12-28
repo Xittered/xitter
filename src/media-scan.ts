@@ -95,9 +95,9 @@ async function blocked(id: string) {
 	console.error(`media scan: Cloudflare blocked media ${id}`);
 }
 
-async function check(id: string, mime: string): Promise<"ok" | "blocked" | "error"> {
+async function check(id: string, mime: string, errors: string[]): Promise<"ok" | "blocked" | "error"> {
 	const r = await fetchCopy(id, mime).catch((e) => {
-		console.error(`media scan: ${id}: ${e.message}`);
+		errors.push(`${id}: ${e.message}`);
 		return undefined;
 	});
 	if (!r) return "error";
@@ -107,8 +107,13 @@ async function check(id: string, mime: string): Promise<"ok" | "blocked" | "erro
 	}
 	// our own 404 means the file is gone; nothing to scan then
 	if (r.ours || r.status === 404) return "ok";
-	console.error(`media scan: ${id}: got ${r.status} from the edge`);
+	errors.push(`${id}: got ${r.status} from the edge`);
 	return "error";
+}
+
+// one line per pass: a broken edge fails every photo the same way
+function logFailures(pass: string, total: number, errors: string[]) {
+	if (errors.length) console.error(`media scan ${pass}: ${errors.length} of ${total} failed, first ${errors[0]}`);
 }
 
 // new photos (and, the first time, the whole library), newest first
@@ -117,12 +122,14 @@ export async function warmScanCopies(): Promise<number> {
 	const rows = await sql`select id::text, mime from media where kind = 'photo' and state = 'ready'
 		and scan_warmed_at is null and scan_blocked_at is null order by id desc limit ${WARM_BATCH}`;
 	let done = 0;
+	const errors: string[] = [];
 	for (const r of rows) {
-		const res = await check(r.id, r.mime);
+		const res = await check(r.id, r.mime, errors);
 		if (res === "error") continue;
 		await sql`update media set scan_warmed_at = now(), scan_checked_at = now() where id = ${r.id}::bigint`;
 		done++;
 	}
+	logFailures("warm", rows.length, errors);
 	return done;
 }
 
@@ -133,7 +140,9 @@ export async function recheckScanCopies(): Promise<void> {
 	const rows = await sql`select id::text, mime from media where kind = 'photo' and scan_blocked_at is null
 		and scan_warmed_at > now() - make_interval(days => ${RECHECK_DAYS})
 		and scan_checked_at < now() - interval '20 hours' order by id desc limit 2000`;
-	for (const r of rows) if ((await check(r.id, r.mime)) !== "error") await sql`update media set scan_checked_at = now() where id = ${r.id}::bigint`;
+	const errors: string[] = [];
+	for (const r of rows) if ((await check(r.id, r.mime, errors)) !== "error") await sql`update media set scan_checked_at = now() where id = ${r.id}::bigint`;
+	logFailures("recheck", rows.length, errors);
 }
 
 export function startMediaScan() {
