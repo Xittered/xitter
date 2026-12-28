@@ -70,7 +70,8 @@ All of these are in `.gitignore`; keep it that way.
 
 ## Finding what the client wants
 
-- `LOG_REQUESTS=1` logs every API call; unhandled ones print `unhandled ...`.
+- `LOG_REQUESTS=1` logs every API call; unhandled ones print `unhandled ...`
+  (without it, only the first time for each, up to 1000).
   `GET /_debug/unknown` (admins) lists calls no handler answers, most frequent
   first. Start there when a screen is empty.
 - Response shapes: grep the client bundle for the reader code

@@ -396,7 +396,8 @@ async function serveApi(req: Request, url: URL, viewer: Viewer | undefined): Pro
 	if (unknown.has(key)) unknown.set(key, unknown.get(key)! + 1);
 	else if (unknown.size < MAX_UNKNOWN_PATHS) unknown.set(key, 1);
 	else unknown.set("(other paths)", (unknown.get("(other paths)") ?? 0) + 1);
-	console.log(`unhandled ${key}`);
+	// the client repeats these; past the first time, /_debug/unknown keeps the count
+	if (process.env.LOG_REQUESTS || unknown.get(key) === 1) console.log(`unhandled ${key}`);
 	return Response.json(gql >= 0 ? { data: {} } : {});
 }
 
