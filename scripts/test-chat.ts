@@ -176,6 +176,9 @@ try {
 	check("a suspended member doesn't stop the group sending", !(await send(b, group)).errors);
 	check("or its admin removing them", !(await gql(a, "RemoveFromGroupMutation", { conversation_id: group, user_ids: [outsider.id], action_signatures: [] })).errors);
 	await sql`update users set status = 'active' where id = ${outsider.id}::bigint`;
+	const [newest] = await sql`select max(seq)::text as seq from chat_events where conversation_id = any(${sql.array(conversations, "TEXT")})`;
+	check("inbox reports the newest sequence across conversations",
+		(await gql(b, "GetInitialXChatPageQuery")).data.get_initial_chat_page.max_user_sequence_id === newest.seq);
 	check("cannot delete another sender's message for everyone", !!(await gql(b, "DeleteMessageMutation", { conversation_id: conversation, sequence_ids: [seq], delete_message_action: "DeleteForAll" })).errors);
 	await gql(b, "DeleteMessageMutation", { conversation_id: conversation, sequence_ids: [seq], delete_message_action: "DeleteForSelf" });
 	const hidden = (await gql(b, "GetConversationPageQuery", { conversation_id: conversation })).data.get_conversation_page.encoded_message_events;
